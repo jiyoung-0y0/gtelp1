@@ -1,0 +1,40 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function owner(uid) { return verified() && request.auth.uid == uid; }
+    function accepted(a,b) {
+      return exists(/databases/$(database)/documents/friendRequests/$(a)/incoming/$(b))
+        && get(/databases/$(database)/documents/friendRequests/$(a)/incoming/$(b)).data.status == 'accepted';
+    }
+    match /users/{uid} {
+      allow read, write: if owner(uid);
+      match /{document=**} { allow read, write: if owner(uid); }
+    }
+    match /friendRequests/{recipient}/incoming/{sender} {
+      allow get: if owner(recipient) || owner(sender);
+      allow list: if owner(recipient);
+      allow create: if owner(sender) && sender != recipient
+        && request.resource.data.keys().hasOnly(['sender','recipient','status'])
+        && request.resource.data.sender == sender && request.resource.data.recipient == recipient
+        && request.resource.data.status == 'pending';
+      allow update: if owner(recipient) && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'accepted';
+      allow delete: if owner(sender) || owner(recipient);
+    }
+    match /studyProfiles/{uid} {
+      allow get: if owner(uid) || (verified() && (accepted(uid,request.auth.uid) || accepted(request.auth.uid,uid)));
+      allow list: if false;
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly(['nickname','solved','seconds','shared'])
+        && request.resource.data.nickname is string && request.resource.data.nickname.size() <= 24
+        && request.resource.data.solved is int && request.resource.data.solved >= 0
+        && request.resource.data.seconds is int && request.resource.data.seconds >= 0
+        && request.resource.data.shared is bool
+        && (request.resource.data.shared == true || (request.resource.data.solved == 0 && request.resource.data.seconds == 0));
+      allow delete: if owner(uid);
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
